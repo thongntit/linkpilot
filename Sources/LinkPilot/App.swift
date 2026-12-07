@@ -233,10 +233,10 @@ final class LinkCoordinator: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = registry.chromeRoot
+        panel.directoryURL = registry.chromeRoot.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard isChromeRoot(url) else {
-            settingsMessage = "Choose the Chrome folder in Library/Application Support/Google."
+            settingsMessage = "Choose ~/Library/Application Support/Google/Chrome."
             return
         }
         chromeAccess = url

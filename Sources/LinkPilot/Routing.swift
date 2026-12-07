@@ -9,6 +9,7 @@ struct WebLink: Identifiable {
     let id = UUID()
     let url: URL
     let host: String
+    let percentEncodedPath: String
 
     init?(_ url: URL) {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -17,6 +18,7 @@ struct WebLink: Identifiable {
               let normalized = Self.normalize(host) else { return nil }
         self.url = url
         self.host = normalized
+        self.percentEncodedPath = components.percentEncodedPath
     }
 
     static func normalize(_ input: String) -> String? {
@@ -53,6 +55,77 @@ struct WebLink: Identifiable {
     }
 }
 
+struct PathMatch: Codable, Equatable {
+    enum Kind: String, Codable, CaseIterable, Identifiable {
+        case exact, pathAndSubpaths
+        var id: Self { self }
+        var title: String { self == .exact ? "Exact path" : "Path and subpaths" }
+    }
+
+    var type: Kind
+    var path: String
+
+    var normalized: PathMatch? {
+        guard let path = Self.canonicalPath(path) else { return nil }
+        return PathMatch(type: type, path: path)
+    }
+
+    fileprivate func matches(_ percentEncodedPath: String) -> Bool {
+        let input = percentEncodedPath.isEmpty ? "/" : percentEncodedPath
+        guard let candidate = Self.canonicalPath(input) else { return false }
+        if type == .exact { return candidate == path }
+        if path == "/" { return true }
+        let base = path.hasSuffix("/") && path != "//" ? String(path.dropLast()) : path
+        return candidate == base || candidate.hasPrefix(base + "/")
+    }
+
+    private static let hexDigits = Array("0123456789ABCDEF".utf8)
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func canonicalPath(_ path: String) -> String? {
+        guard path.unicodeScalars.first == "/", !path.unicodeScalars.contains(where: {
+            $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0) ||
+                $0 == "?" || $0 == "#" || $0 == "\\"
+        }) else { return nil }
+
+        let input = Array(path.utf8)
+        var output: [UInt8] = []
+        var index = 0
+        while index < input.count {
+            let byte = input[index]
+            if byte == 37 {
+                guard index + 2 < input.count, let high = hexValue(input[index + 1]),
+                      let low = hexValue(input[index + 2]) else { return nil }
+                let decoded = high * 16 + low
+                // Decode unreserved characters only so an escaped slash stays inside its segment.
+                if unreserved.contains(UnicodeScalar(decoded)) {
+                    output.append(decoded)
+                } else {
+                    output.append(contentsOf: [37, hexDigits[Int(high)], hexDigits[Int(low)]])
+                }
+                index += 3
+            } else {
+                if byte < 128, CharacterSet.urlPathAllowed.contains(UnicodeScalar(byte)) {
+                    output.append(byte)
+                } else {
+                    output.append(contentsOf: [37, hexDigits[Int(byte >> 4)], hexDigits[Int(byte & 15)]])
+                }
+                index += 1
+            }
+        }
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: byte - 48
+        case 65...70: byte - 55
+        case 97...102: byte - 87
+        default: nil
+        }
+    }
+}
+
 struct DomainMatch: Codable, Equatable {
     enum Kind: String, Codable, CaseIterable, Identifiable {
         case exact, domainAndSubdomains
@@ -62,17 +135,23 @@ struct DomainMatch: Codable, Equatable {
 
     var type: Kind
     var host: String
+    var path: PathMatch? = nil
 
     var normalized: DomainMatch? {
         guard let host = WebLink.normalize(host.trimmingCharacters(in: .whitespacesAndNewlines)),
               type == .exact || !WebLink.isIPAddress(host) else { return nil }
-        return DomainMatch(type: type, host: host)
+        let normalizedPath = path?.normalized
+        guard path == nil || normalizedPath != nil else { return nil }
+        return DomainMatch(type: type, host: host, path: normalizedPath)
     }
 
-    func matches(_ candidate: String) -> Bool {
-        guard let match = normalized else { return false }
-        return candidate == match.host ||
-            (match.type == .domainAndSubdomains && candidate.hasSuffix("." + match.host))
+    func matches(_ link: WebLink) -> Bool {
+        guard let match = normalized, match.matchesHost(link.host) else { return false }
+        return match.path?.matches(link.percentEncodedPath) ?? true
+    }
+
+    fileprivate func matchesHost(_ candidate: String) -> Bool {
+        candidate == host || (type == .domainAndSubdomains && candidate.hasSuffix("." + host))
     }
 }
 
@@ -90,29 +169,40 @@ struct Preferences: Codable, Equatable {
         var destination: Destination?
     }
 
-    var version = 1
+    private static let currentVersion = 2
+
+    var version = Self.currentVersion
     var fallback = Fallback()
     var rules: [Rule] = []
 
-    func destination(for host: String) -> Destination? {
-        if let rule = rules.first(where: { $0.enabled && $0.match.matches(host) }) {
+    func destination(for link: WebLink) -> Destination? {
+        if let rule = rules.first(where: { $0.enabled && $0.match.matches(link) }) {
             return rule.destination
         }
         return fallback.type == .open ? fallback.destination : nil
     }
 
     mutating func remember(_ host: String, destination: Destination) {
-        let match = DomainMatch(type: .exact, host: host)
+        guard let match = DomainMatch(type: .exact, host: host).normalized else { return }
         var rule = Rule(match: match, destination: destination)
         if let index = rules.firstIndex(where: { $0.match.normalized == match }) {
             rule.id = rules.remove(at: index).id
         }
-        rules.insert(rule, at: 0)
+        let lastPathRule = rules.lastIndex {
+            $0.enabled && $0.match.path != nil && $0.match.normalized?.matchesHost(match.host) == true
+        }
+        rules.insert(rule, at: lastPathRule.map { $0 + 1 } ?? 0)
     }
 
     var isValid: Bool {
-        version == 1 && (fallback.type != .open || fallback.destination != nil) &&
+        version == Self.currentVersion && (fallback.type != .open || fallback.destination != nil) &&
             Set(rules.map(\.id)).count == rules.count && rules.allSatisfy { $0.match.normalized != nil }
+    }
+
+    fileprivate mutating func migrateLegacyVersion() {
+        if version == 1, rules.allSatisfy({ $0.match.path == nil }) {
+            version = Self.currentVersion
+        }
     }
 }
 
@@ -126,7 +216,8 @@ struct SettingsStore {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return Preferences()
         }
-        let preferences = try JSONDecoder().decode(Preferences.self, from: data)
+        var preferences = try JSONDecoder().decode(Preferences.self, from: data)
+        preferences.migrateLegacyVersion()
         guard preferences.isValid else { throw StoreError.invalid }
         return preferences
     }

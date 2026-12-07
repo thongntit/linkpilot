@@ -182,7 +182,14 @@ private struct RulesView: View {
                 }
                 .width(34)
                 TableColumn("Hostname") { Text($0.match.host) }
-                TableColumn("Match") { Text($0.match.type.title) }
+                TableColumn("Host match") { Text($0.match.type.title) }
+                TableColumn("Pathname") { rule in
+                    if let path = rule.match.path {
+                        Text(path.path).help(path.type.title)
+                    } else {
+                        Text("Any path").foregroundStyle(.secondary)
+                    }
+                }
                 TableColumn("Open with") { rule in
                     Text(model.browsers.first { $0.id == rule.destination }?.displayName ??
                          "Unavailable · " + rule.destination.description)
@@ -269,8 +276,16 @@ private struct RuleEditor: View {
         VStack(alignment: .trailing, spacing: 12) {
             Form {
                 TextField("Hostname", text: $rule.match.host, prompt: Text("example.com"))
-                Picker("Match", selection: $rule.match.type) {
+                Picker("Host match", selection: $rule.match.type) {
                     ForEach(DomainMatch.Kind.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Path match", selection: pathKind) {
+                    Text("Any path").tag(nil as PathMatch.Kind?)
+                    ForEach(PathMatch.Kind.allCases) { Text($0.title).tag(Optional($0)) }
+                }
+                if rule.match.path != nil {
+                    TextField("Pathname", text: pathText, prompt: Text("/work"))
+                        .help("Start with / and leave out the query and fragment.")
                 }
                 Picker("Open with", selection: $rule.destination) {
                     ForEach(browsers) { browser in
@@ -296,6 +311,16 @@ private struct RuleEditor: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+
+    private var pathKind: Binding<PathMatch.Kind?> {
+        Binding(get: { rule.match.path?.type }, set: { kind in
+            rule.match.path = kind.map { PathMatch(type: $0, path: rule.match.path?.path ?? "") }
+        })
+    }
+
+    private var pathText: Binding<String> {
+        Binding(get: { rule.match.path?.path ?? "" }, set: { rule.match.path?.path = $0 })
     }
 }
 

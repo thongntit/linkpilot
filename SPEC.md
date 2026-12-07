@@ -29,7 +29,8 @@ Thiết kế riêng của LinkPilot là cửa sổ nhỏ với hostname ở đ�
 
 - Nhận URL tuyệt đối có scheme HTTP hoặc HTTPS và hostname hợp lệ. Chuẩn hóa hostname để so khớp theo chữ thường, IDNA và bỏ dấu chấm cuối. Giữ nguyên URL nhận được khi gửi đích, kể cả query, fragment, percent encoding và port.
 - `exact(example.com)` chỉ khớp `example.com`. `domainAndSubdomains(example.com)` khớp thêm `docs.example.com`, theo ranh giới dấu chấm. Port không tham gia so khớp. Cho phép IP IPv4 và IPv6 ở chế độ chính xác.
-- Quy tắc bật đầu tiên khớp hostname có quyền quyết định. Chế độ mặc định là `ask` hoặc `open(destinationID)`. Nếu quy tắc đầu tiên khớp có đích không còn khả dụng, yêu cầu người dùng chọn lại để tránh tự gửi nhầm browser hoặc profile.
+- Quy tắc có thể thêm điều kiện pathname chính xác hoặc theo nhánh. Chế độ theo nhánh khớp cả `/work` và `/work/docs`. So khớp phân biệt chữ hoa, chữ thường và bỏ qua query, fragment.
+- Quy tắc bật đầu tiên khớp hostname và điều kiện pathname có quyền quyết định. Chế độ mặc định là `ask` hoặc `open(destinationID)`. Nếu quy tắc đầu tiên khớp có đích không còn khả dụng, yêu cầu người dùng chọn lại để tránh tự gửi nhầm browser hoặc profile.
 - Giữ mỗi lần bấm là một yêu cầu riêng. Bộ nhận chuyển URL vào hàng đợi theo thứ tự nhận. Các yêu cầu cần picker chờ theo thứ tự. Báo lỗi launch bất đồng bộ cùng URL tương ứng. Từ chối mọi scheme ngoài phạm vi và loại LinkPilot khỏi danh sách đích để tránh vòng lặp.
 
 ## Kiến trúc đề xuất
@@ -61,7 +62,7 @@ Dùng argv trực tiếp. Cả data root và profile ID đều cần thiết vì
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "fallback": {
     "type": "open",
     "destination": {"bundleID": "com.google.Chrome", "profileDirectory": "Default"}
@@ -70,7 +71,11 @@ Dùng argv trực tiếp. Cả data root và profile ID đều cần thiết vì
     {
       "id": "work",
       "enabled": true,
-      "match": {"type": "domainAndSubdomains", "host": "example.org"},
+      "match": {
+        "type": "domainAndSubdomains",
+        "host": "example.org",
+        "path": {"type": "pathAndSubpaths", "path": "/work"}
+      },
       "destination": {"bundleID": "com.google.Chrome", "profileDirectory": "Profile 1"}
     }
   ]

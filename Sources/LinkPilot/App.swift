@@ -308,7 +308,7 @@ final class LinkCoordinator: ObservableObject {
         Task {
             while !incoming.isEmpty {
                 let link = incoming.removeFirst()
-                guard let destination = preferences.destination(for: link.host) else {
+                guard let destination = preferences.destination(for: link) else {
                     logger.notice("Routing to picker")
                     enqueuePicker(link)
                     continue

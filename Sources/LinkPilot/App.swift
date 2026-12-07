@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        // Activation is a request and may leave another app active.
+        settingsWindow?.orderFrontRegardless()
     }
 
     private func showPicker() {

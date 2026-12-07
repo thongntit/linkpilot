@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARCHIVE: LinkPilot-macos-arm64.zip
+
 jobs:
   build:
     name: Test and build (Apple Silicon)
@@ -16,7 +23,7 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
 
@@ -28,12 +35,64 @@ jobs:
 
       - name: Package app
         run: |
-          lipo dist/LinkPilot.app/Contents/MacOS/LinkPilot -verify_arch arm64
-          ditto -c -k --sequesterRsrc --keepParent dist/LinkPilot.app dist/LinkPilot-macos-arm64.zip
+          cd dist
+          lipo LinkPilot.app/Contents/MacOS/LinkPilot -verify_arch arm64
+          ditto -c -k --sequesterRsrc --keepParent LinkPilot.app "$ARCHIVE"
+          shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
 
       - name: Upload build
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: LinkPilot-macos-arm64
-          path: dist/LinkPilot-macos-arm64.zip
+          path: |
+            dist/${{ env.ARCHIVE }}
+            dist/${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
+
+  release:
+    name: Publish to GitHub Releases
+    if: github.repository == 'thongntit/linkpilot' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: LinkPilot-macos-arm64
+
+      - name: Publish this commit's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "A newer main commit is available. Skipping publication."
+            exit 0
+          fi
+
+          sha256sum -c "$ARCHIVE.sha256"
+          short_sha=${GITHUB_SHA:0:12}
+          tag="linkpilot-$short_sha"
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [ "$draft" = true ]; then
+              gh release upload "$tag" "$ARCHIVE" "$ARCHIVE.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+            fi
+            exit 0
+          fi
+
+          notes="$RUNNER_TEMP/linkpilot-release-notes.md"
+          cat > "$notes" <<EOF
+          Build for Apple Silicon Macs running macOS 14 or later. The app is ad hoc signed and has not been notarized.
+
+          \`brew install --cask thongntit/tap/linkpilot\`
+
+          Source commit \`$GITHUB_SHA\`.
+
+          [Install instructions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md)
+          EOF
+          gh release create "$tag" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "LinkPilot for Apple Silicon ($short_sha)" --notes-file "$notes"

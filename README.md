@@ -2,18 +2,21 @@
 
 Ứng dụng menu bar cho macOS. LinkPilot nhận link từ các ứng dụng, tự mở theo quy tắc hoặc cho bạn chọn browser và profile.
 
-## Tải bản build từ GitHub
+## Cài đặt
 
-Workflow [macOS](https://github.com/thongntit/linkpilot/actions/workflows/macos.yml) chạy test và build khi có pull request, khi push lên `main`, hoặc khi chạy thủ công. Đăng nhập GitHub, mở lần chạy thành công và tải artifact **LinkPilot-macos-arm64**. Giải nén `LinkPilot-macos-arm64.zip` để lấy `LinkPilot.app`. Bản CI dành cho Apple Silicon, ký ad hoc và chưa notarize.
-
-## Chạy trên máy
-
-Cần macOS 14 trở lên và bộ công cụ Swift 6.0 trở lên.
+LinkPilot hỗ trợ máy Mac Apple Silicon chạy macOS 14 trở lên.
 
 ```sh
-./scripts/build-app.sh
-open dist/LinkPilot.app
+brew install --cask thongntit/tap/linkpilot
 ```
+
+Bạn cũng có thể tải `LinkPilot-macos-arm64.zip` và tệp checksum từ [GitHub Releases](https://github.com/thongntit/linkpilot/releases/latest). Giải nén ZIP và đưa `LinkPilot.app` vào Applications.
+
+Bản phát hành được ký ad hoc. Nếu Gatekeeper chặn lần mở đầu, vào **System Settings → Privacy & Security → Open Anyway** để cho phép riêng LinkPilot.
+
+## Thiết lập LinkPilot
+
+Mở LinkPilot trong Applications.
 
 1. Trong **LinkPilot Settings → General**, chọn **Set LinkPilot as Default…** và xác nhận trong macOS. Nếu cần, mở **Desktop & Dock Settings → Default web browser** và chọn **LinkPilot**.
 2. Để tự mở mọi link chưa có quy tắc, chọn **Google Chrome · Default** ở mục **When no rule matches**. Chọn **Ask every time** để dùng picker.
@@ -21,6 +24,16 @@ open dist/LinkPilot.app
 
 Nếu macOS hạn chế đọc danh sách profile, Chrome Default vẫn dùng được. Để hiện thêm profile, chọn **Choose Chrome Profile Folder…** trong General và chọn `~/Library/Application Support/Google/Chrome` bằng hộp thoại của macOS.
 
-Bản local được ký ad hoc. Chạy kiểm thử bằng `swift test`.
+## Build từ mã nguồn
+
+Cần macOS 14 trở lên và bộ công cụ Swift 6.0 trở lên.
+
+```sh
+swift test
+./scripts/build-app.sh
+open dist/LinkPilot.app
+```
+
+Workflow [macOS](https://github.com/thongntit/linkpilot/actions/workflows/macos.yml) chạy test và build cho pull request. Mỗi lần build thành công trên `main` sẽ có một GitHub Release kèm ZIP và checksum SHA-256. Homebrew đồng bộ bản mới từ GitHub Releases.
 
 [Đặc tả sản phẩm và kỹ thuật](SPEC.md) · [Bằng chứng khảo sát](RESEARCH.md)
